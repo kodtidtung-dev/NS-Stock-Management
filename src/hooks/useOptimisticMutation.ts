@@ -3,6 +3,7 @@
 
 import { useState, useCallback } from 'react'
 import { clearCachePattern } from './useApiCache'
+import { logger } from '@/lib/logger'
 
 interface OptimisticMutationOptions<TData, TError = Error> {
   onSuccess?: (data: TData) => void
@@ -74,7 +75,7 @@ export function useOptimisticMutation<TVariables, TData, TError = Error>(
 
       // Don't throw if we have rollback data - let the UI handle gracefully
       if (rollbackData) {
-        console.log('Rolling back to previous state due to error')
+        logger.debug('Rolling back to previous state due to error')
         return Promise.reject(err)
       }
 

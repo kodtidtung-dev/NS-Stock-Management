@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react'
 import { X, ShoppingBag, AlertTriangle, TrendingDown, CheckCircle } from 'lucide-react'
+import { toast } from 'sonner'
 
 interface ShoppingItem {
   id: number
@@ -88,34 +89,40 @@ const ShoppingListModal: React.FC<ShoppingListModalProps> = ({ isOpen, onClose, 
 
     setUpdating('all')
     try {
-      // Update all items in parallel
-      const updatePromises = itemsToUpdate.map(item =>
-        fetch('/api/stock-logs', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
+      // Record today's stock for all items in one bulk request:
+      // new remaining = current stock + purchased amount (same as the preview shown to the user)
+      const response = await fetch('/api/stock-logs', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          stockLogs: itemsToUpdate.map(item => ({
             productId: item.id,
-            quantityUsed: -item.purchaseAmount, // Negative for stock increase
-            reason: 'เจ้าของร้านซื้อเข้า'
-          }),
-        })
-      )
+            quantityRemaining: item.currentStock + item.purchaseAmount,
+            notes: `เจ้าของร้านซื้อเข้า +${item.purchaseAmount} ${item.unit}`
+          }))
+        }),
+      })
 
-      const results = await Promise.all(updatePromises)
-      const allSuccessful = results.every(response => response.ok)
+      const result = await response.json()
 
-      if (allSuccessful) {
+      if (response.ok) {
         // Remove all updated items from shopping list
         const updatedIds = itemsToUpdate.map(item => item.id)
         setShoppingItems(items => items.filter(item => !updatedIds.includes(item.id)))
         onStockUpdated()
+        toast.success(`อัพเดทสต็อกสำเร็จ ${result.processed ?? itemsToUpdate.length} รายการ`)
+        if (result.errors && result.errors.length > 0) {
+          toast.warning(`มีบางรายการไม่สำเร็จ: ${result.errors.length} รายการ`)
+        }
       } else {
-        console.error('Some stock updates failed')
+        console.error('Stock update failed:', result)
+        toast.error(result.error || 'อัพเดทสต็อกไม่สำเร็จ กรุณาลองใหม่')
       }
     } catch (error) {
       console.error('Error updating stocks:', error)
+      toast.error('เกิดข้อผิดพลาดในการเชื่อมต่อ กรุณาลองใหม่')
     } finally {
       setUpdating(null)
     }

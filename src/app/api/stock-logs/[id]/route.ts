@@ -1,22 +1,15 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getTokenFromRequest, verifyToken } from '@/lib/auth'
+import { withAuth, AuthenticatedRequest } from '@/lib/apiAuth'
+import { stockLogEditSchema, firstZodError } from '@/lib/validation'
 
-export async function PUT(
-  request: NextRequest,
+export const PUT = withAuth(async (
+  request: AuthenticatedRequest,
   context: { params: Promise<{ id: string }> }
-) {
+) => {
   const params = await context.params
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user) {
-      return NextResponse.json(
-        { success: false, message: 'กรุณาเข้าสู่ระบบ' },
-        { status: 401 }
-      )
-    }
+    const user = request.user
 
     const logId = parseInt(params.id)
     if (isNaN(logId)) {
@@ -26,7 +19,14 @@ export async function PUT(
       )
     }
 
-    const { quantityRemaining, editReason } = await request.json()
+    const parsed = stockLogEditSchema.safeParse(await request.json())
+    if (!parsed.success) {
+      return NextResponse.json(
+        { success: false, message: firstZodError(parsed.error) },
+        { status: 400 }
+      )
+    }
+    const { quantityRemaining, editReason } = parsed.data
 
     const existingLog = await prisma.stockLog.findUnique({
       where: { id: logId }
@@ -50,7 +50,7 @@ export async function PUT(
       const now = new Date()
       const created = new Date(existingLog.createdAt)
       const diffHours = (now.getTime() - created.getTime()) / (1000 * 60 * 60)
-      
+
       if (diffHours > 2) {
         return NextResponse.json(
           { success: false, message: 'สามารถแก้ไขได้เฉพาะภายใน 2 ชั่วโมงหลังบันทึก' },
@@ -66,20 +66,14 @@ export async function PUT(
       }
     }
 
-    if (quantityRemaining < 0) {
-      return NextResponse.json(
-        { success: false, message: 'จำนวนต้องมากกว่าหรือเท่ากับ 0' },
-        { status: 400 }
-      )
-    }
-
+    const editNote = `[แก้ไขโดย ${user.name} เมื่อ ${new Date().toLocaleString('th-TH')}]\nเหตุผล: ${editReason}`
     const updatedLog = await prisma.stockLog.update({
       where: { id: logId },
       data: {
-        quantityRemaining: parseFloat(quantityRemaining),
-        notes: existingLog.notes 
-          ? `${existingLog.notes}\n\n[แก้ไขโดย ${user.name} เมื่อ ${new Date().toLocaleString('th-TH')}]\nเหตุผล: ${editReason}`
-          : `[แก้ไขโดย ${user.name} เมื่อ ${new Date().toLocaleString('th-TH')}]\nเหตุผล: ${editReason}`
+        quantityRemaining,
+        notes: existingLog.notes
+          ? `${existingLog.notes}\n\n${editNote}`
+          : editNote
       },
       include: {
         product: { select: { name: true, unit: true } },
@@ -100,4 +94,4 @@ export async function PUT(
       { status: 500 }
     )
   }
-}
+})

@@ -1,21 +1,13 @@
 // src/app/api/products/route.ts
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getTokenFromRequest, verifyToken } from '@/lib/auth'
-import { API_MESSAGES, HTTP_STATUS, ROLES } from '@/lib/constants'
+import { API_MESSAGES, HTTP_STATUS } from '@/lib/constants'
+import { withAuth, withRoleAuth, AuthenticatedRequest, noCacheJson } from '@/lib/apiAuth'
+import { productSchema, firstZodError } from '@/lib/validation'
 
-export async function GET(request: NextRequest) {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const GET = withAuth(async (_request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const payload = token ? verifyToken(token) : null
-
-    if (!payload) {
-      return NextResponse.json(
-        { error: API_MESSAGES.AUTH.UNAUTHORIZED },
-        { status: HTTP_STATUS.UNAUTHORIZED }
-      )
-    }
-
     // Get products with optimized query - use compound index for better performance
     const products = await prisma.product.findMany({
       where: {
@@ -65,17 +57,8 @@ export async function GET(request: NextRequest) {
       }
     })
 
-    const response = NextResponse.json(
-      { products: productsWithStock },
-      { status: HTTP_STATUS.OK }
-    )
-
-    // Add cache headers for better performance (allow client-side caching for 2 minutes)
-    response.headers.set('Cache-Control', 'public, max-age=120, s-maxage=60')
-    response.headers.set('ETag', `"products-${Date.now()}"`)
-    response.headers.set('Last-Modified', new Date().toUTCString())
-
-    return response
+    // Per-user data: no CDN/browser caching (client-side caching handled by useApiCache)
+    return noCacheJson({ products: productsWithStock }, { status: HTTP_STATUS.OK })
   } catch (error) {
     console.error('Get products error:', error)
     return NextResponse.json(
@@ -83,28 +66,18 @@ export async function GET(request: NextRequest) {
       { status: HTTP_STATUS.INTERNAL_ERROR }
     )
   }
-}
+})
 
-export async function POST(request: NextRequest) {
+export const POST = withRoleAuth(['OWNER'])(async (request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const payload = token ? verifyToken(token) : null
-
-    if (!payload || payload.role !== ROLES.OWNER) {
+    const parsed = productSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: API_MESSAGES.AUTH.UNAUTHORIZED },
-        { status: HTTP_STATUS.FORBIDDEN }
-      )
-    }
-
-    const { name, unit, minimumStock, categoryId, description } = await request.json()
-
-    if (!name || !unit || minimumStock === undefined) {
-      return NextResponse.json(
-        { error: API_MESSAGES.GENERAL.INVALID_REQUEST },
+        { error: firstZodError(parsed.error) },
         { status: HTTP_STATUS.BAD_REQUEST }
       )
     }
+    const { name, unit, minimumStock, categoryId, description } = parsed.data
 
     // Check for duplicate product name
     const existingProduct = await prisma.product.findFirst({
@@ -121,9 +94,9 @@ export async function POST(request: NextRequest) {
     // Validate category if provided
     if (categoryId) {
       const category = await prisma.category.findUnique({
-        where: { id: parseInt(categoryId), active: true }
+        where: { id: categoryId, active: true }
       })
-      
+
       if (!category) {
         return NextResponse.json(
           { error: 'ไม่พบหมวดหมู่ที่ระบุ' },
@@ -137,27 +110,20 @@ export async function POST(request: NextRequest) {
       data: {
         name,
         unit,
-        minimumStock: parseFloat(minimumStock),
-        categoryId: categoryId ? parseInt(categoryId) : null,
-        description: description?.trim() || null,
-        createdBy: payload.userId,
+        minimumStock,
+        categoryId: categoryId || null,
+        description: description || null,
+        createdBy: request.user.userId,
       },
     })
 
-    const response = NextResponse.json(
+    return noCacheJson(
       {
         message: API_MESSAGES.PRODUCTS.CREATED_SUCCESS,
         product,
       },
       { status: HTTP_STATUS.CREATED }
     )
-
-    // Add no-cache headers for immediate visibility
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-
-    return response
   } catch (error) {
     console.error('Create product error:', error)
     return NextResponse.json(
@@ -165,4 +131,4 @@ export async function POST(request: NextRequest) {
       { status: HTTP_STATUS.INTERNAL_ERROR }
     )
   }
-}
+})

@@ -1,227 +1,59 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getTokenFromRequest, verifyToken } from '@/lib/auth'
+import { withRoleAuth, AuthenticatedRequest, noCacheJson } from '@/lib/apiAuth'
+import { productUpdateSchema, productPatchSchema, firstZodError } from '@/lib/validation'
 
-// GET: ดูสินค้าทั้งหมดสำหรับการจัดการ (เจ้าของร้านเท่านั้น)
-export async function GET(request: NextRequest) {
-  try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
+type RouteContext = { params: Promise<{ id: string }> }
 
-    const products = await prisma.product.findMany({
-      include: {
-        category: { select: { name: true } },
-        creator: { select: { name: true } },
-        stockLogs: {
-          orderBy: { date: 'desc' },
-          take: 1
-        }
-      },
-      orderBy: [
-        { active: 'desc' }, // Active products first
-        { name: 'asc' }
-      ]
-    })
-
-    const productsWithStock = products.map(product => {
-      const latestStock = product.stockLogs[0]
-      return {
-        id: product.id,
-        name: product.name,
-        category: product.category?.name || 'ไม่มีหมวดหมู่',
-        categoryId: product.categoryId,
-        unit: product.unit,
-        minimumStock: product.minimumStock,
-        description: product.description,
-        active: product.active,
-        currentStock: latestStock?.quantityRemaining || 0,
-        lastStockUpdate: latestStock?.date || null,
-        createdBy: product.creator.name,
-        createdAt: product.createdAt,
-        updatedAt: product.updatedAt
-      }
-    })
-
-    const response = NextResponse.json({
-      success: true,
-      data: productsWithStock
-    })
-
-    // Add no-cache headers to ensure fresh data
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-
-    return response
-
-  } catch (error) {
-    console.error('Products manage GET error:', error)
-    return NextResponse.json(
-      { success: false, message: 'เกิดข้อผิดพลาด' },
-      { status: 500 }
-    )
-  }
+function parseProductId(id: string): number | null {
+  const productId = parseInt(id)
+  return isNaN(productId) ? null : productId
 }
 
-// POST: เพิ่มสินค้าใหม่
-export async function POST(request: NextRequest) {
-  try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
+const invalidIdResponse = () =>
+  NextResponse.json(
+    { success: false, message: 'ID สินค้าไม่ถูกต้อง' },
+    { status: 400 }
+  )
 
-    const { name, categoryId, unit, minimumStock, description } = await request.json()
-    
-    // Validation
-    if (!name || !unit || minimumStock == null) {
-      return NextResponse.json(
-        { success: false, message: 'กรุณากรอกข้อมูลให้ครบถ้วน' },
-        { status: 400 }
-      )
-    }
-
-    if (minimumStock < 0) {
-      return NextResponse.json(
-        { success: false, message: 'จำนวนขั้นต่ำต้องมากกว่าหรือเท่ากับ 0' },
-        { status: 400 }
-      )
-    }
-
-    // ตรวจสอบว่า category มีอยู่จริงหรือไม่
-    if (categoryId) {
-      const category = await prisma.category.findUnique({
-        where: { id: categoryId, active: true }
-      })
-      
-      if (!category) {
-        return NextResponse.json(
-          { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
-          { status: 400 }
-        )
-      }
-    }
-
-    const product = await prisma.product.create({
-      data: {
-        name: name.trim(),
-        categoryId: categoryId || null,
-        unit: unit.trim(),
-        minimumStock: parseFloat(minimumStock),
-        description: description?.trim() || null,
-        createdBy: user.userId
-      },
-      include: {
-        category: { select: { name: true } },
-        creator: { select: { name: true } }
-      }
-    })
-
-    const response = NextResponse.json({
-      success: true,
-      message: 'เพิ่มสินค้าสำเร็จ',
-      data: {
-        id: product.id,
-        name: product.name,
-        category: product.category?.name || 'ไม่มีหมวดหมู่',
-        categoryId: product.categoryId,
-        unit: product.unit,
-        minimumStock: product.minimumStock,
-        description: product.description,
-        active: product.active,
-        createdBy: product.creator.name,
-        createdAt: product.createdAt
-      }
-    })
-
-    // Add no-cache headers for immediate visibility
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-
-    return response
-
-  } catch (error) {
-    console.error('Products manage POST error:', error)
-    return NextResponse.json(
-      { success: false, message: 'เกิดข้อผิดพลาด' },
-      { status: 500 }
-    )
-  }
-}
+const notFoundResponse = () =>
+  NextResponse.json(
+    { success: false, message: 'ไม่พบสินค้าที่ระบุ' },
+    { status: 404 }
+  )
 
 // PUT: แก้ไขสินค้า
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const PUT = withRoleAuth(['OWNER'])(async (
+  request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
     const { id } = await params
-    const productId = parseInt(id)
-    if (isNaN(productId)) {
-      return NextResponse.json(
-        { success: false, message: 'ID สินค้าไม่ถูกต้อง' },
-        { status: 400 }
-      )
-    }
+    const productId = parseProductId(id)
+    if (productId === null) return invalidIdResponse()
 
-    const { name, categoryId, unit, minimumStock, description, active } = await request.json()
-    
-    // Validation
-    if (!name || !unit || minimumStock == null) {
+    const parsed = productUpdateSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: 'กรุณากรอกข้อมูลให้ครบถ้วน' },
+        { success: false, message: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
-
-    if (minimumStock < 0) {
-      return NextResponse.json(
-        { success: false, message: 'จำนวนขั้นต่ำต้องมากกว่าหรือเท่ากับ 0' },
-        { status: 400 }
-      )
-    }
+    const { name, categoryId, unit, minimumStock, description, active } = parsed.data
 
     // ตรวจสอบว่าสินค้ามีอยู่จริง
     const existingProduct = await prisma.product.findUnique({
       where: { id: productId }
     })
 
-    if (!existingProduct) {
-      return NextResponse.json(
-        { success: false, message: 'ไม่พบสินค้าที่ระบุ' },
-        { status: 404 }
-      )
-    }
+    if (!existingProduct) return notFoundResponse()
 
     // ตรวจสอบว่า category มีอยู่จริงหรือไม่
     if (categoryId) {
       const category = await prisma.category.findUnique({
         where: { id: categoryId, active: true }
       })
-      
+
       if (!category) {
         return NextResponse.json(
           { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
@@ -233,11 +65,11 @@ export async function PUT(
     const updatedProduct = await prisma.product.update({
       where: { id: productId },
       data: {
-        name: name.trim(),
+        name,
         categoryId: categoryId || null,
-        unit: unit.trim(),
-        minimumStock: parseFloat(minimumStock),
-        description: description?.trim() || null,
+        unit,
+        minimumStock,
+        description: description || null,
         active: active !== undefined ? active : existingProduct.active,
         updatedAt: new Date()
       },
@@ -256,7 +88,7 @@ export async function PUT(
       }
     })
 
-    const response = NextResponse.json({
+    return noCacheJson({
       success: true,
       message: 'แก้ไขสินค้าสำเร็จ',
       data: {
@@ -274,13 +106,6 @@ export async function PUT(
       }
     })
 
-    // Add no-cache headers for immediate visibility
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-
-    return response
-
   } catch (error) {
     console.error('Products manage PUT error:', error)
     return NextResponse.json(
@@ -288,51 +113,31 @@ export async function PUT(
       { status: 500 }
     )
   }
-}
+})
 
-// DELETE: ลบสินค้า (soft delete)
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+// DELETE: ลบสินค้า (hard delete พร้อมประวัติสต็อก)
+export const DELETE = withRoleAuth(['OWNER'])(async (
+  _request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
     const { id } = await params
-    const productId = parseInt(id)
-    if (isNaN(productId)) {
-      return NextResponse.json(
-        { success: false, message: 'ID สินค้าไม่ถูกต้อง' },
-        { status: 400 }
-      )
-    }
+    const productId = parseProductId(id)
+    if (productId === null) return invalidIdResponse()
 
     // ตรวจสอบว่าสินค้ามีอยู่จริง
     const existingProduct = await prisma.product.findUnique({
       where: { id: productId }
     })
 
-    if (!existingProduct) {
-      return NextResponse.json(
-        { success: false, message: 'ไม่พบสินค้าที่ระบุ' },
-        { status: 404 }
-      )
-    }
+    if (!existingProduct) return notFoundResponse()
 
     // Hard delete - ลบข้อมูลที่เกี่ยวข้องก่อนแล้วลบสินค้า
     // 1. ลบ StockLog ที่เกี่ยวข้องกับสินค้านี้ก่อน
     await prisma.stockLog.deleteMany({
       where: { productId: productId }
     })
-    
+
     // 2. ลบสินค้า
     const deletedProduct = await prisma.product.delete({
       where: { id: productId },
@@ -342,18 +147,11 @@ export async function DELETE(
       }
     })
 
-    const response = NextResponse.json({
+    return noCacheJson({
       success: true,
       message: 'ลบสินค้าสำเร็จ',
       data: deletedProduct
     })
-
-    // Add no-cache headers for immediate visibility
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-
-    return response
 
   } catch (error) {
     console.error('Products manage DELETE error:', error)
@@ -362,46 +160,33 @@ export async function DELETE(
       { status: 500 }
     )
   }
-}
+})
 
 // PATCH: เปลี่ยนสถานะสินค้า (active/inactive)
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const PATCH = withRoleAuth(['OWNER'])(async (
+  request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
     const { id } = await params
-    const productId = parseInt(id)
-    if (isNaN(productId)) {
+    const productId = parseProductId(id)
+    if (productId === null) return invalidIdResponse()
+
+    const parsed = productPatchSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: 'ID สินค้าไม่ถูกต้อง' },
+        { success: false, message: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
-
-    const { active } = await request.json()
+    const { active } = parsed.data
 
     // ตรวจสอบว่าสินค้ามีอยู่จริง
     const existingProduct = await prisma.product.findUnique({
       where: { id: productId }
     })
 
-    if (!existingProduct) {
-      return NextResponse.json(
-        { success: false, message: 'ไม่พบสินค้าที่ระบุ' },
-        { status: 404 }
-      )
-    }
+    if (!existingProduct) return notFoundResponse()
 
     const updatedProduct = await prisma.product.update({
       where: { id: productId },
@@ -417,18 +202,11 @@ export async function PATCH(
       }
     })
 
-    const response = NextResponse.json({
+    return noCacheJson({
       success: true,
       message: active ? 'เปิดใช้งานสินค้าสำเร็จ' : 'ปิดใช้งานสินค้าสำเร็จ',
       data: updatedProduct
     })
-
-    // Add no-cache headers for immediate visibility
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-
-    return response
 
   } catch (error) {
     console.error('Products manage PATCH error:', error)
@@ -437,4 +215,4 @@ export async function PATCH(
       { status: 500 }
     )
   }
-}
+})

@@ -2,6 +2,7 @@
 'use client'
 
 import { useApiCache } from './useApiCache'
+import { logger } from '@/lib/logger'
 import { DASHBOARD_EVENTS } from '@/lib/eventBus'
 import { useEventBus } from './useEventBus'
 
@@ -107,7 +108,7 @@ export function useDashboard(): UseDashboardReturn {
 
   // Listen for data change events and auto-refresh
   useEventBus(DASHBOARD_EVENTS.DATA_CHANGED, (eventData) => {
-    console.log('Dashboard data changed:', eventData)
+    logger.debug('Dashboard data changed:', eventData)
 
     // Smart refresh - immediate for critical changes, debounced for others
     const isCriticalChange = (eventData as { type?: string })?.type === 'stock-update'

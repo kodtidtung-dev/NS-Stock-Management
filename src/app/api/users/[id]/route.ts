@@ -1,7 +1,11 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
 import { Role } from '@prisma/client'
+import { withRoleAuth, AuthenticatedRequest } from '@/lib/apiAuth'
+import { userUpdateSchema, firstZodError } from '@/lib/validation'
+
+type RouteContext = { params: Promise<{ id: string }> }
 
 // Helper function to check user dependencies
 async function checkUserDependencies(userId: number) {
@@ -25,10 +29,10 @@ async function checkUserDependencies(userId: number) {
   }
 }
 
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const GET = withRoleAuth(['OWNER'])(async (
+  _request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
     const { id } = await params
     const userId = parseInt(id)
@@ -67,12 +71,12 @@ export async function GET(
       { status: 500 }
     )
   }
-}
+})
 
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const PUT = withRoleAuth(['OWNER'])(async (
+  request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
     const { id } = await params
     const userId = parseInt(id)
@@ -84,23 +88,14 @@ export async function PUT(
       )
     }
 
-    const body = await request.json()
-    const { name, role, password, active } = body
-
-    // Validation
-    if (!name) {
+    const parsed = userUpdateSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'กรุณากรอกชื่อ-นามสกุล' },
+        { error: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
-
-    if (password && password.length < 6) {
-      return NextResponse.json(
-        { error: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' },
-        { status: 400 }
-      )
-    }
+    const { name, role, password, active } = parsed.data
 
     // Check if user exists
     const existingUser = await prisma.user.findUnique({
@@ -153,12 +148,12 @@ export async function PUT(
       { status: 500 }
     )
   }
-}
+})
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const DELETE = withRoleAuth(['OWNER'])(async (
+  _request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
     const { id } = await params
     const userId = parseInt(id)
@@ -237,4 +232,4 @@ export async function DELETE(
       { status: 500 }
     )
   }
-}
+})

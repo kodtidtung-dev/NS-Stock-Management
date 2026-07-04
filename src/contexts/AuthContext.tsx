@@ -49,16 +49,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (response.ok) {
         const data = await response.json()
         setUser(data.user)
-      } else {
+      } else if (response.status === 401 || response.status === 403) {
+        // Token really is invalid/expired — log out
         if (!logoutInProgress.current) {
           setUser(null)
         }
       }
+      // Other statuses (e.g. 500) are server problems, not an expired session — keep current state
     } catch (error) {
-      console.error('Auth check failed:', error)
-      if (!logoutInProgress.current) {
-        setUser(null)
-      }
+      // Network error (waking from sleep, flaky connection) — keep the session,
+      // the cookie is likely still valid. Do NOT kick the user to /login.
+      console.error('Auth check failed (network), keeping session:', error)
     } finally {
       if (!logoutInProgress.current) {
         setLoading(false)

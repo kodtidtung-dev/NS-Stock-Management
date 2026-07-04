@@ -1,5 +1,6 @@
 // Database connection pooling and optimization
 import { PrismaClient } from '@prisma/client'
+import { logger } from './logger'
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined
@@ -44,7 +45,7 @@ export const createOptimizedIndexes = async () => {
       ON users(email) WHERE active = true;
     `
     
-    console.log('Database indexes created successfully')
+    logger.debug('Database indexes created successfully')
   } catch (error) {
     console.error('Error creating database indexes:', error)
   }

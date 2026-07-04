@@ -1,3 +1,4 @@
+import { logger } from './logger'
 // Performance monitoring utilities
 export const measurePerformance = (name: string, fn: () => Promise<unknown> | unknown) => {
   const start = performance.now()
@@ -8,7 +9,7 @@ export const measurePerformance = (name: string, fn: () => Promise<unknown> | un
     
     // Log in development or if duration is concerning
     if (process.env.NODE_ENV === 'development' || duration > 1000) {
-      console.log(`⏱️ ${name}: ${duration.toFixed(2)}ms`)
+      logger.debug(`⏱️ ${name}: ${duration.toFixed(2)}ms`)
     }
     
     // Send to analytics in production (optional)
@@ -37,7 +38,7 @@ export const measurePerformance = (name: string, fn: () => Promise<unknown> | un
 export const reportWebVitals = (metric: { name: string; value: number }) => {
   if (process.env.NODE_ENV === 'production') {
     // Log important metrics
-    console.log(`📊 ${metric.name}: ${metric.value}`)
+    logger.debug(`📊 ${metric.name}: ${metric.value}`)
     
     // You can send to analytics service here
     // Example: gtag('event', metric.name, { value: metric.value })

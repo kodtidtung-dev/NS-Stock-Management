@@ -1,24 +1,14 @@
 // src/app/api/stock-logs/route.ts
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getTokenFromRequest, verifyToken } from '@/lib/auth'
 import { API_MESSAGES, HTTP_STATUS } from '@/lib/constants'
 import { logger } from '@/lib/logger'
 import { getCurrentDateThailand, toThailandDateString } from '@/lib/timezone'
-import { eventBus, DASHBOARD_EVENTS } from '@/lib/eventBus'
+import { withAuth, AuthenticatedRequest, noCacheJson } from '@/lib/apiAuth'
+import { bulkStockLogsSchema, singleStockLogSchema, firstZodError } from '@/lib/validation'
 
-export async function GET(request: NextRequest) {
+export const GET = withAuth(async (request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const payload = token ? verifyToken(token) : null
-
-    if (!payload) {
-      return NextResponse.json(
-        { error: API_MESSAGES.AUTH.UNAUTHORIZED },
-        { status: HTTP_STATUS.UNAUTHORIZED }
-      )
-    }
-
     const { searchParams } = new URL(request.url)
     const productId = searchParams.get('productId')
     const limit = parseInt(searchParams.get('limit') || '10')
@@ -48,17 +38,7 @@ export async function GET(request: NextRequest) {
       take: limit,
     })
 
-    const response = NextResponse.json(
-      { stockLogs },
-      { status: HTTP_STATUS.OK }
-    )
-
-    // Add no-cache headers to ensure fresh data
-    response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-    response.headers.set('Pragma', 'no-cache')
-    response.headers.set('Expires', '0')
-
-    return response
+    return noCacheJson({ stockLogs }, { status: HTTP_STATUS.OK })
   } catch (error) {
     console.error('Get stock logs error:', error)
     return NextResponse.json(
@@ -66,140 +46,77 @@ export async function GET(request: NextRequest) {
       { status: HTTP_STATUS.INTERNAL_ERROR }
     )
   }
-}
+})
 
-export async function POST(request: NextRequest) {
+export const POST = withAuth(async (request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const payload = token ? verifyToken(token) : null
-
-    if (!payload) {
-      console.error('POST /api/stock-logs: No valid token')
-      return NextResponse.json(
-        { error: API_MESSAGES.AUTH.UNAUTHORIZED },
-        { status: HTTP_STATUS.UNAUTHORIZED }
-      )
-    }
-
     const body = await request.json()
     logger.debug('POST /api/stock-logs: Request body:', JSON.stringify(body, null, 2))
-    
+
     // Handle bulk stock data submission (from staff page)
     if (body.stockLogs && Array.isArray(body.stockLogs)) {
-      const { stockLogs } = body
-      const stockDate = getCurrentDateThailand() // Use Thailand timezone
-      
-      if (stockLogs.length === 0) {
-        console.error('POST /api/stock-logs: No stock data provided')
+      const parsed = bulkStockLogsSchema.safeParse(body)
+      if (!parsed.success) {
+        const details = parsed.error.issues.map(
+          (issue) => `${issue.path.join('.')}: ${issue.message}`
+        )
+        console.error('POST /api/stock-logs: Validation failed:', details)
         return NextResponse.json(
-          { error: 'No stock data provided' },
+          {
+            error: 'Validation failed',
+            details,
+            totalItems: body.stockLogs.length
+          },
           { status: HTTP_STATUS.BAD_REQUEST }
         )
       }
 
+      const { stockLogs } = parsed.data
+      const stockDate = getCurrentDateThailand() // Use Thailand timezone
+
       try {
-        const createdLogs = []
-        const errors = []
+        // Check all products in one query instead of one query per item
+        const productIds = stockLogs.map(item => item.productId)
+        const existingProducts = await prisma.product.findMany({
+          where: { id: { in: productIds }, active: true },
+          select: { id: true },
+        })
+        const existingIds = new Set(existingProducts.map(p => p.id))
 
-        // Validate all items first
-        for (const item of stockLogs) {
-          const { productId, quantityRemaining } = item
-          logger.debug('Validating item:', { productId, quantityRemaining })
+        const errors = stockLogs
+          .filter(item => !existingIds.has(item.productId))
+          .map(item => `Product with ID ${item.productId} not found`)
 
-          if (!productId || quantityRemaining === undefined) {
-            const error = `Missing productId or quantityRemaining in item: ${JSON.stringify(item)}`
-            console.error(error)
-            errors.push(error)
-            continue
-          }
+        const validItems = stockLogs.filter(item => existingIds.has(item.productId))
 
-          if (quantityRemaining < 0) {
-            const error = `Invalid quantityRemaining ${quantityRemaining} for product ${productId}`
-            console.error(error)
-            errors.push(error)
-            continue
-          }
-        }
-
-        if (errors.length > 0) {
-          console.error('POST /api/stock-logs: Validation failed:', errors)
-          return NextResponse.json(
-            {
-              error: 'Validation failed',
-              details: errors,
-              validatedItems: stockLogs.length - errors.length,
-              totalItems: stockLogs.length
-            },
-            { status: HTTP_STATUS.BAD_REQUEST }
-          )
-        }
-
-        // Process each item
-        for (const item of stockLogs) {
-          const { productId, quantityRemaining, notes } = item
-
-          try {
-            // Check if product exists
-            const product = await prisma.product.findUnique({
-              where: { id: parseInt(productId), active: true },
-            })
-
-            if (!product) {
-              errors.push(`Product with ID ${productId} not found`)
-              continue
-            }
-
-            // Try to create stock log
-            let stockLog
-            try {
-              stockLog = await prisma.stockLog.create({
-                data: {
-                  productId: parseInt(productId),
-                  date: stockDate,
-                  quantityRemaining: parseFloat(quantityRemaining),
-                  createdBy: payload.userId,
-                  notes: notes || null,
-                },
-              })
-            } catch (createError: unknown) {
-              // Handle unique constraint violation - update existing log instead
-              const prismaError = createError as { code?: string }
-              if (prismaError.code === 'P2002') {
-                stockLog = await prisma.stockLog.update({
+        // Upsert all valid items atomically (all succeed or none written)
+        const createdLogs = validItems.length > 0
+          ? await prisma.$transaction(
+              validItems.map(({ productId, quantityRemaining, notes }) =>
+                prisma.stockLog.upsert({
                   where: {
                     productId_date: {
-                      productId: parseInt(productId),
+                      productId,
                       date: stockDate
                     }
                   },
-                  data: {
-                    quantityRemaining: parseFloat(quantityRemaining),
+                  create: {
+                    productId,
+                    date: stockDate,
+                    quantityRemaining,
+                    createdBy: request.user.userId,
+                    notes: notes || null,
+                  },
+                  update: {
+                    quantityRemaining,
                     notes: notes || null,
                   }
                 })
-              } else {
-                throw createError
-              }
-            }
+              )
+            )
+          : []
 
-            if (stockLog) {
-              createdLogs.push(stockLog)
-            }
-          } catch (itemError) {
-            console.error(`Error processing item ${productId}:`, itemError)
-            errors.push(`Failed to process product ${productId}: ${itemError instanceof Error ? itemError.message : 'Unknown error'}`)
-          }
-        }
-
-        // Trigger dashboard refresh for real-time updates
-        if (createdLogs.length > 0) {
-          eventBus.emit(DASHBOARD_EVENTS.DATA_CHANGED, {
-            type: 'stock-update',
-            count: createdLogs.length
-          })
-        }
-
-        const response = NextResponse.json(
+        return noCacheJson(
           {
             message: `Successfully processed ${createdLogs.length} stock logs`,
             stockLogs: createdLogs,
@@ -209,13 +126,6 @@ export async function POST(request: NextRequest) {
           },
           { status: createdLogs.length > 0 ? HTTP_STATUS.CREATED : HTTP_STATUS.BAD_REQUEST }
         )
-
-        // Add no-cache headers for immediate visibility
-        response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-        response.headers.set('Pragma', 'no-cache')
-        response.headers.set('Expires', '0')
-
-        return response
       } catch (error) {
         console.error('Bulk stock log error:', error)
         return NextResponse.json(
@@ -230,21 +140,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Handle single stock log creation (legacy)
-    const { productId, date, quantityRemaining, notes } = body
-
-    if (!productId || !date || quantityRemaining === undefined) {
+    const parsedSingle = singleStockLogSchema.safeParse(body)
+    if (!parsedSingle.success) {
       return NextResponse.json(
-        { error: API_MESSAGES.GENERAL.INVALID_REQUEST },
+        { error: firstZodError(parsedSingle.error) },
         { status: HTTP_STATUS.BAD_REQUEST }
       )
     }
-
-    if (quantityRemaining < 0) {
-      return NextResponse.json(
-        { error: API_MESSAGES.STOCK.INVALID_QUANTITY },
-        { status: HTTP_STATUS.BAD_REQUEST }
-      )
-    }
+    const { productId, date, quantityRemaining, notes } = parsedSingle.data
 
     const stockDate = new Date(date)
     if (isNaN(stockDate.getTime())) {
@@ -259,7 +162,7 @@ export async function POST(request: NextRequest) {
 
     // Check if product exists
     const product = await prisma.product.findUnique({
-      where: { id: parseInt(productId), active: true },
+      where: { id: productId, active: true },
     })
 
     if (!product) {
@@ -273,10 +176,10 @@ export async function POST(request: NextRequest) {
       // Create stock log (will fail if duplicate productId + date)
       const stockLog = await prisma.stockLog.create({
         data: {
-          productId: parseInt(productId),
+          productId,
           date: stockDateString,
-          quantityRemaining: parseFloat(quantityRemaining),
-          createdBy: payload.userId,
+          quantityRemaining,
+          createdBy: request.user.userId,
           notes: notes || null,
         },
         include: {
@@ -294,26 +197,13 @@ export async function POST(request: NextRequest) {
         },
       })
 
-      // Trigger dashboard refresh for real-time updates
-      eventBus.emit(DASHBOARD_EVENTS.DATA_CHANGED, {
-        type: 'stock-update',
-        productId: parseInt(productId)
-      })
-
-      const response = NextResponse.json(
+      return noCacheJson(
         {
           message: API_MESSAGES.STOCK.LOG_CREATED,
           stockLog,
         },
         { status: HTTP_STATUS.CREATED }
       )
-
-      // Add no-cache headers for immediate visibility
-      response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
-      response.headers.set('Pragma', 'no-cache')
-      response.headers.set('Expires', '0')
-
-      return response
     } catch (error: unknown) {
       // Handle unique constraint violation
       const prismaError = error as { code?: string }
@@ -332,4 +222,4 @@ export async function POST(request: NextRequest) {
       { status: HTTP_STATUS.INTERNAL_ERROR }
     )
   }
-}
+})

@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
 import bcrypt from 'bcryptjs'
 import { withRoleAuth, AuthenticatedRequest } from '@/lib/apiAuth'
+import { userCreateSchema, firstZodError } from '@/lib/validation'
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const GET = withRoleAuth(['OWNER'])(async (_request: AuthenticatedRequest) => {
@@ -32,30 +33,14 @@ export const GET = withRoleAuth(['OWNER'])(async (_request: AuthenticatedRequest
 
 export const POST = withRoleAuth(['OWNER'])(async (request: AuthenticatedRequest) => {
   try {
-    const body = await request.json()
-    const { username, name, role, password, active = true } = body
-
-    // Validation
-    if (!username || !name || !password) {
+    const parsed = userCreateSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: 'กรุณากรอกข้อมูลให้ครบถ้วน' },
+        { error: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
-
-    if (username.length < 3) {
-      return NextResponse.json(
-        { error: 'Username ต้องมีอย่างน้อย 3 ตัวอักษร' },
-        { status: 400 }
-      )
-    }
-
-    if (password.length < 6) {
-      return NextResponse.json(
-        { error: 'รหัสผ่านต้องมีอย่างน้อย 6 ตัวอักษร' },
-        { status: 400 }
-      )
-    }
+    const { username, name, role, password, active } = parsed.data
 
     // Check if username already exists
     const existingUser = await prisma.user.findUnique({

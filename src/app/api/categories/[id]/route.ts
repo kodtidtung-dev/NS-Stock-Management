@@ -1,32 +1,36 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getTokenFromRequest, verifyToken } from '@/lib/auth'
+import { withAuth, withRoleAuth, AuthenticatedRequest } from '@/lib/apiAuth'
+import { categoryUpdateSchema, categoryPatchSchema, firstZodError } from '@/lib/validation'
+
+type RouteContext = { params: Promise<{ id: string }> }
+
+function parseCategoryId(id: string): number | null {
+  const categoryId = parseInt(id)
+  return isNaN(categoryId) ? null : categoryId
+}
+
+const invalidIdResponse = () =>
+  NextResponse.json(
+    { success: false, message: 'ID หมวดหมู่ไม่ถูกต้อง' },
+    { status: 400 }
+  )
+
+const notFoundResponse = () =>
+  NextResponse.json(
+    { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
+    { status: 404 }
+  )
 
 // GET: ดูข้อมูลหมวดหมู่เฉพาะรายการ
-export async function GET(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const GET = withAuth(async (
+  _request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user) {
-      return NextResponse.json(
-        { success: false, message: 'กรุณาเข้าสู่ระบบ' },
-        { status: 401 }
-      )
-    }
-
     const { id } = await params
-    const categoryId = parseInt(id)
-    
-    if (isNaN(categoryId)) {
-      return NextResponse.json(
-        { success: false, message: 'ID หมวดหมู่ไม่ถูกต้อง' },
-        { status: 400 }
-      )
-    }
+    const categoryId = parseCategoryId(id)
+    if (categoryId === null) return invalidIdResponse()
 
     const category = await prisma.category.findUnique({
       where: { id: categoryId },
@@ -40,12 +44,7 @@ export async function GET(
       }
     })
 
-    if (!category) {
-      return NextResponse.json(
-        { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
-        { status: 404 }
-      )
-    }
+    if (!category) return notFoundResponse()
 
     return NextResponse.json({
       success: true,
@@ -67,59 +66,38 @@ export async function GET(
       { status: 500 }
     )
   }
-}
+})
 
 // PUT: แก้ไขหมวดหมู่ (เจ้าของร้านเท่านั้น)
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const PUT = withRoleAuth(['OWNER'])(async (
+  request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
     const { id } = await params
-    const categoryId = parseInt(id)
-    
-    if (isNaN(categoryId)) {
-      return NextResponse.json(
-        { success: false, message: 'ID หมวดหมู่ไม่ถูกต้อง' },
-        { status: 400 }
-      )
-    }
+    const categoryId = parseCategoryId(id)
+    if (categoryId === null) return invalidIdResponse()
 
-    const { name, description, active } = await request.json()
-    
-    if (!name || name.trim() === '') {
+    const parsed = categoryUpdateSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: 'กรุณาใส่ชื่อหมวดหมู่' },
+        { success: false, message: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
+    const { name, description, active } = parsed.data
 
     // ตรวจสอบว่าหมวดหมู่มีอยู่จริง
     const existingCategory = await prisma.category.findUnique({
       where: { id: categoryId }
     })
 
-    if (!existingCategory) {
-      return NextResponse.json(
-        { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
-        { status: 404 }
-      )
-    }
+    if (!existingCategory) return notFoundResponse()
 
     // ตรวจสอบว่าชื่อซ้ำหรือไม่ (ยกเว้นตัวเอง)
     const duplicateName = await prisma.category.findFirst({
-      where: { 
-        name: name.trim(),
+      where: {
+        name,
         id: { not: categoryId }
       }
     })
@@ -134,8 +112,8 @@ export async function PUT(
     const updatedCategory = await prisma.category.update({
       where: { id: categoryId },
       data: {
-        name: name.trim(),
-        description: description?.trim() || null,
+        name,
+        description: description || null,
         active: active !== undefined ? active : existingCategory.active
       },
       include: {
@@ -165,33 +143,17 @@ export async function PUT(
       { status: 500 }
     )
   }
-}
+})
 
 // DELETE: ลบหมวดหมู่ (เจ้าของร้านเท่านั้น)
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const DELETE = withRoleAuth(['OWNER'])(async (
+  request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
     const { id } = await params
-    const categoryId = parseInt(id)
-    
-    if (isNaN(categoryId)) {
-      return NextResponse.json(
-        { success: false, message: 'ID หมวดหมู่ไม่ถูกต้อง' },
-        { status: 400 }
-      )
-    }
+    const categoryId = parseCategoryId(id)
+    if (categoryId === null) return invalidIdResponse()
 
     // อ่าน query parameter สำหรับ force delete
     const url = new URL(request.url)
@@ -211,12 +173,7 @@ export async function DELETE(
       }
     })
 
-    if (!existingCategory) {
-      return NextResponse.json(
-        { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
-        { status: 404 }
-      )
-    }
+    if (!existingCategory) return notFoundResponse()
 
     // หากไม่ใช่ force delete และมีสินค้าในหมวดหมู่
     if (!force && existingCategory._count.products > 0) {
@@ -227,7 +184,7 @@ export async function DELETE(
     }
 
     let deletedProductsCount = 0
-    
+
     // หาก force delete = true จะลบสินค้าทั้งหมดในหมวดหมู่ก่อน
     if (force && existingCategory._count.products > 0) {
       // ลบ StockLog ของสินค้าในหมวดหมู่นี้ก่อน
@@ -236,12 +193,12 @@ export async function DELETE(
           where: { productId: product.id }
         })
       }
-      
+
       // ลบสินค้าทั้งหมดในหมวดหมู่
       const deleteResult = await prisma.product.deleteMany({
         where: { categoryId: categoryId }
       })
-      
+
       deletedProductsCount = deleteResult.count
     }
 
@@ -256,7 +213,7 @@ export async function DELETE(
 
     return NextResponse.json({
       success: true,
-      message: force && deletedProductsCount > 0 
+      message: force && deletedProductsCount > 0
         ? `ลบหมวดหมู่สำเร็จ พร้อมลบสินค้า ${deletedProductsCount} รายการ`
         : 'ลบหมวดหมู่สำเร็จ',
       data: {
@@ -272,47 +229,33 @@ export async function DELETE(
       { status: 500 }
     )
   }
-}
+})
 
 // PATCH: เปลี่ยนสถานะหมวดหมู่ (active/inactive)
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+export const PATCH = withRoleAuth(['OWNER'])(async (
+  request: AuthenticatedRequest,
+  { params }: RouteContext
+) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
     const { id } = await params
-    const categoryId = parseInt(id)
-    
-    if (isNaN(categoryId)) {
+    const categoryId = parseCategoryId(id)
+    if (categoryId === null) return invalidIdResponse()
+
+    const parsed = categoryPatchSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: 'ID หมวดหมู่ไม่ถูกต้อง' },
+        { success: false, message: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
-
-    const { active } = await request.json()
+    const { active } = parsed.data
 
     // ตรวจสอบว่าหมวดหมู่มีอยู่จริง
     const existingCategory = await prisma.category.findUnique({
       where: { id: categoryId }
     })
 
-    if (!existingCategory) {
-      return NextResponse.json(
-        { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
-        { status: 404 }
-      )
-    }
+    if (!existingCategory) return notFoundResponse()
 
     const updatedCategory = await prisma.category.update({
       where: { id: categoryId },
@@ -339,4 +282,4 @@ export async function PATCH(
       { status: 500 }
     )
   }
-}
+})

@@ -1,10 +1,7 @@
 // src/app/api/dashboard/route.ts
 import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { withAuth, AuthenticatedRequest } from '@/lib/apiAuth'
-
-// Cache the response for 30 seconds (faster updates)
-export const revalidate = 30;
+import { withAuth, AuthenticatedRequest, noCacheJson } from '@/lib/apiAuth'
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export const GET = withAuth(async (_request: AuthenticatedRequest) => {
@@ -189,14 +186,8 @@ export const GET = withAuth(async (_request: AuthenticatedRequest) => {
       categories // Available categories for filtering
     }
 
-    // Set cache headers for better performance
-    return new NextResponse(JSON.stringify(responseData), {
-      status: 200,
-      headers: {
-        'Content-Type': 'application/json',
-        'Cache-Control': 'public, s-maxage=30, stale-while-revalidate=120',
-      },
-    })
+    // Per-user data: no CDN/browser caching
+    return noCacheJson(responseData)
   } catch (error) {
     console.error('Dashboard API error:', error)
     return NextResponse.json(

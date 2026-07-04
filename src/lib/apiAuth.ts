@@ -66,58 +66,11 @@ export function withRoleAuth(allowedRoles: Array<'OWNER' | 'STAFF'>) {
   }
 }
 
-// Rate limiting store (in production, use Redis or similar)
-const rateLimitStore = new Map<string, { count: number; resetTime: number }>()
-
-export function withRateLimit(maxRequests: number, windowMs: number) {
-  return function <T extends unknown[]>(
-    handler: (request: NextRequest, ...args: T) => Promise<NextResponse>
-  ) {
-    return async (request: NextRequest, ...args: T): Promise<NextResponse> => {
-      // Get client IP (fallback to a default key)
-      const clientIp = request.headers.get('x-forwarded-for') ||
-                      request.headers.get('x-real-ip') ||
-                      'unknown'
-
-      const now = Date.now()
-      const key = `${clientIp}:${request.url}`
-
-      // Get current rate limit data
-      const current = rateLimitStore.get(key)
-
-      if (!current || current.resetTime < now) {
-        // Reset or create new window
-        rateLimitStore.set(key, { count: 1, resetTime: now + windowMs })
-        return handler(request, ...args)
-      }
-
-      if (current.count >= maxRequests) {
-        return NextResponse.json(
-          { error: 'Too many requests. Please try again later.' },
-          { status: 429 }
-        )
-      }
-
-      // Increment count
-      current.count++
-      rateLimitStore.set(key, current)
-
-      return handler(request, ...args)
-    }
-  }
-}
-
-// Cleanup old rate limit entries (run periodically)
-export function cleanupRateLimit() {
-  const now = Date.now()
-  for (const [key, data] of rateLimitStore.entries()) {
-    if (data.resetTime < now) {
-      rateLimitStore.delete(key)
-    }
-  }
-}
-
-// Auto cleanup every 5 minutes
-if (typeof setInterval !== 'undefined') {
-  setInterval(cleanupRateLimit, 5 * 60 * 1000)
+// JSON response with headers that force clients/proxies to always fetch fresh data
+export function noCacheJson<T>(data: T, init?: { status?: number }): NextResponse {
+  const response = NextResponse.json(data, { status: init?.status ?? 200 })
+  response.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate')
+  response.headers.set('Pragma', 'no-cache')
+  response.headers.set('Expires', '0')
+  return response
 }

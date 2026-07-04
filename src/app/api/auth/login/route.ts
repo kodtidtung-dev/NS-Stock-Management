@@ -3,22 +3,23 @@ import { NextRequest, NextResponse } from 'next/server'
 import { prisma } from '../../../../lib/prisma'
 import { comparePassword, createToken } from '../../../../lib/auth'
 import { API_MESSAGES, HTTP_STATUS } from '../../../../lib/constants'
-import { withRateLimit } from '../../../../lib/apiAuth'
 import { logger } from '../../../../lib/logger'
+import { loginSchema } from '../../../../lib/validation'
 
-export const POST = withRateLimit(20, 5 * 60 * 1000)(async (request: NextRequest) => {
+export async function POST(request: NextRequest) {
   try {
-    const { username, password } = await request.json()
+    const parsed = loginSchema.safeParse(await request.json())
 
-    logger.debug('🔍 Login attempt:', { username, password: '*'.repeat(password?.length || 0) })
-
-    if (!username || !password) {
+    if (!parsed.success) {
       logger.debug('❌ Missing username or password')
       return NextResponse.json(
         { error: API_MESSAGES.GENERAL.INVALID_REQUEST },
         { status: HTTP_STATUS.BAD_REQUEST }
       )
     }
+    const { username, password } = parsed.data
+
+    logger.debug('🔍 Login attempt:', { username })
 
     // Find user by username
     const user = await prisma.user.findUnique({
@@ -99,4 +100,4 @@ export const POST = withRateLimit(20, 5 * 60 * 1000)(async (request: NextRequest
       { status: HTTP_STATUS.INTERNAL_ERROR }
     )
   }
-})
+}

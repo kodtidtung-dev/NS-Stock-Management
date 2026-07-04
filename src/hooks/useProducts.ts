@@ -2,6 +2,7 @@
 'use client'
 
 import { useApiCache } from './useApiCache'
+import { logger } from '@/lib/logger'
 import { PRODUCT_EVENTS } from '@/lib/eventBus'
 import { useEventBus } from './useEventBus'
 
@@ -76,7 +77,7 @@ export function useProducts(): UseProductsReturn {
   // Listen for product events and update UI accordingly
   useEventBus(PRODUCT_EVENTS.CREATED, (eventData) => {
     const data = eventData as { product?: { id: number; name: string; unit: string; minimumStock: number; active?: boolean; category?: string } }
-    console.log('Product created:', data.product)
+    logger.debug('Product created:', data.product)
 
     // Add new product to the list optimistically
     if (data.product && products) {
@@ -104,7 +105,7 @@ export function useProducts(): UseProductsReturn {
 
   useEventBus(PRODUCT_EVENTS.UPDATED, (eventData) => {
     const data = eventData as { product?: { id: number; name: string; unit: string; minimumStock: number; active?: boolean; category?: string }; skipRefetch?: boolean }
-    console.log('Product updated:', data.product)
+    logger.debug('Product updated:', data.product)
 
     // Update the product in the list
     if (data.product && products) {
@@ -130,7 +131,7 @@ export function useProducts(): UseProductsReturn {
 
   useEventBus(PRODUCT_EVENTS.DELETED, (eventData) => {
     const data = eventData as { productId?: number }
-    console.log('Product deleted:', data.productId)
+    logger.debug('Product deleted:', data.productId)
 
     // Remove product from the list
     if (data.productId && products) {
@@ -144,7 +145,7 @@ export function useProducts(): UseProductsReturn {
 
   useEventBus(PRODUCT_EVENTS.STOCK_UPDATED, (eventData) => {
     const data = eventData as { productId?: number; newStock?: number }
-    console.log('Stock updated:', data)
+    logger.debug('Stock updated:', data)
 
     // Update stock in the list
     if (data.productId && data.newStock !== undefined && products) {

@@ -1,20 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getTokenFromRequest, verifyToken } from '@/lib/auth'
+import { withRoleAuth, AuthenticatedRequest } from '@/lib/apiAuth'
+import { productSchema, firstZodError } from '@/lib/validation'
 
 // GET: ดูสินค้าทั้งหมดสำหรับการจัดการ (เจ้าของร้านเท่านั้น)
-export async function GET(request: NextRequest) {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const GET = withRoleAuth(['OWNER'])(async (_request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
-      return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
     const products = await prisma.product.findMany({
       select: {
         id: true,
@@ -74,44 +66,26 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     )
   }
-}
+})
 
 // POST: เพิ่มสินค้าใหม่
-export async function POST(request: NextRequest) {
+export const POST = withRoleAuth(['OWNER'])(async (request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
+    const parsed = productSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
-    const { name, categoryId, unit, minimumStock, description } = await request.json()
-    
-    // Validation
-    if (!name || !unit || minimumStock == null) {
-      return NextResponse.json(
-        { success: false, message: 'กรุณากรอกข้อมูลให้ครบถ้วน' },
+        { success: false, message: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
-
-    if (minimumStock < 0) {
-      return NextResponse.json(
-        { success: false, message: 'จำนวนขั้นต่ำต้องมากกว่าหรือเท่ากับ 0' },
-        { status: 400 }
-      )
-    }
+    const { name, categoryId, unit, minimumStock, description } = parsed.data
 
     // ตรวจสอบว่า category มีอยู่จริงหรือไม่
     if (categoryId) {
       const category = await prisma.category.findUnique({
         where: { id: categoryId, active: true }
       })
-      
+
       if (!category) {
         return NextResponse.json(
           { success: false, message: 'ไม่พบหมวดหมู่ที่ระบุ' },
@@ -122,12 +96,12 @@ export async function POST(request: NextRequest) {
 
     const product = await prisma.product.create({
       data: {
-        name: name.trim(),
+        name,
         categoryId: categoryId || null,
-        unit: unit.trim(),
-        minimumStock: parseFloat(minimumStock),
-        description: description?.trim() || null,
-        createdBy: user.userId
+        unit,
+        minimumStock,
+        description: description || null,
+        createdBy: request.user.userId
       },
       select: {
         id: true,
@@ -167,4 +141,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     )
   }
-}
+})

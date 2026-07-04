@@ -1,20 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { prisma } from '@/lib/prisma'
-import { getTokenFromRequest, verifyToken } from '@/lib/auth'
+import { withAuth, withRoleAuth, AuthenticatedRequest } from '@/lib/apiAuth'
+import { categoryCreateSchema, firstZodError } from '@/lib/validation'
 
 // GET: ดูหมวดหมู่ทั้งหมด
-export async function GET(request: NextRequest) {
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export const GET = withAuth(async (_request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user) {
-      return NextResponse.json(
-        { success: false, message: 'กรุณาเข้าสู่ระบบ' },
-        { status: 401 }
-      )
-    }
-
     const categories = await prisma.category.findMany({
       where: { active: true },
       include: {
@@ -47,33 +39,23 @@ export async function GET(request: NextRequest) {
       { status: 500 }
     )
   }
-}
+})
 
 // POST: เพิ่มหมวดหมู่ใหม่ (เจ้าของร้านเท่านั้น)
-export async function POST(request: NextRequest) {
+export const POST = withRoleAuth(['OWNER'])(async (request: AuthenticatedRequest) => {
   try {
-    const token = getTokenFromRequest(request)
-    const user = verifyToken(token || '')
-    
-    if (!user || user.role !== 'OWNER') {
+    const parsed = categoryCreateSchema.safeParse(await request.json())
+    if (!parsed.success) {
       return NextResponse.json(
-        { success: false, message: 'เฉพาะเจ้าของร้านเท่านั้น' },
-        { status: 403 }
-      )
-    }
-
-    const { name, description } = await request.json()
-    
-    if (!name || name.trim() === '') {
-      return NextResponse.json(
-        { success: false, message: 'กรุณาใส่ชื่อหมวดหมู่' },
+        { success: false, message: firstZodError(parsed.error) },
         { status: 400 }
       )
     }
+    const { name, description } = parsed.data
 
     // ตรวจสอบว่าชื่อซ้ำหรือไม่
     const existing = await prisma.category.findUnique({
-      where: { name: name.trim() }
+      where: { name }
     })
 
     if (existing) {
@@ -85,9 +67,9 @@ export async function POST(request: NextRequest) {
 
     const category = await prisma.category.create({
       data: {
-        name: name.trim(),
-        description: description?.trim() || null,
-        createdBy: user.userId
+        name,
+        description: description || null,
+        createdBy: request.user.userId
       },
       include: {
         creator: { select: { name: true } }
@@ -113,4 +95,4 @@ export async function POST(request: NextRequest) {
       { status: 500 }
     )
   }
-}
+})
