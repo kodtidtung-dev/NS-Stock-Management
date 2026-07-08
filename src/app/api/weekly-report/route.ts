@@ -40,9 +40,32 @@ export const GET = withAuth(async (request: AuthenticatedRequest) => {
       }
     })
 
+    // Index stock quantities by product + day for O(1) lookups
+    // (replaces repeated .find() scans over every log for every product × day)
+    const stockByProductDay = new Map<string, number>()
+    for (const product of products) {
+      for (const log of product.stockLogs) {
+        const logDate = new Date(log.date)
+        logDate.setHours(0, 0, 0, 0)
+        stockByProductDay.set(`${product.id}:${logDate.getTime()}`, log.quantityRemaining)
+      }
+    }
+
+    const getUsedOnDay = (productId: number, day: Date): number | null => {
+      const yesterday = new Date(day)
+      yesterday.setDate(day.getDate() - 1)
+
+      const todayQty = stockByProductDay.get(`${productId}:${day.getTime()}`)
+      const yesterdayQty = stockByProductDay.get(`${productId}:${yesterday.getTime()}`)
+
+      if (todayQty === undefined || yesterdayQty === undefined) return null
+      const used = yesterdayQty - todayQty
+      return used > 0 ? used : null
+    }
+
     // Calculate weekly usage for current week
-    const currentWeekUsage = new Map()
-    const prevWeekUsage = new Map()
+    const currentWeekUsage = new Map<string, number>()
+    const prevWeekUsage = new Map<string, number>()
     const dailyUsage: Array<{
       date: string
       totalItems: number
@@ -59,9 +82,6 @@ export const GET = withAuth(async (request: AuthenticatedRequest) => {
       currentDate.setDate(currentWeekStart.getDate() + i)
       currentDate.setHours(0, 0, 0, 0)
 
-      const nextDate = new Date(currentDate)
-      nextDate.setDate(currentDate.getDate() + 1)
-
       const dayProducts: Array<{
         name: string
         used: number
@@ -69,35 +89,16 @@ export const GET = withAuth(async (request: AuthenticatedRequest) => {
       }> = []
 
       for (const product of products) {
-        // Get today's and yesterday's stock for this specific day
-        const todayLog = product.stockLogs.find(log => {
-          const logDate = new Date(log.date)
-          logDate.setHours(0, 0, 0, 0)
-          return logDate.getTime() === currentDate.getTime()
-        })
+        const used = getUsedOnDay(product.id, currentDate)
+        if (used !== null) {
+          dayProducts.push({
+            name: product.name,
+            used: used,
+            unit: product.unit
+          })
 
-        const yesterdayDate = new Date(currentDate)
-        yesterdayDate.setDate(currentDate.getDate() - 1)
-        
-        const yesterdayLog = product.stockLogs.find(log => {
-          const logDate = new Date(log.date)
-          logDate.setHours(0, 0, 0, 0)
-          return logDate.getTime() === yesterdayDate.getTime()
-        })
-
-        if (todayLog && yesterdayLog) {
-          const used = yesterdayLog.quantityRemaining - todayLog.quantityRemaining
-          if (used > 0) {
-            dayProducts.push({
-              name: product.name,
-              used: used,
-              unit: product.unit
-            })
-
-            // Add to weekly totals
-            const currentTotal = currentWeekUsage.get(product.name) || 0
-            currentWeekUsage.set(product.name, currentTotal + used)
-          }
+          // Add to weekly totals
+          currentWeekUsage.set(product.name, (currentWeekUsage.get(product.name) || 0) + used)
         }
       }
 
@@ -117,27 +118,9 @@ export const GET = withAuth(async (request: AuthenticatedRequest) => {
       currentDate.setHours(0, 0, 0, 0)
 
       for (const product of products) {
-        const todayLog = product.stockLogs.find(log => {
-          const logDate = new Date(log.date)
-          logDate.setHours(0, 0, 0, 0)
-          return logDate.getTime() === currentDate.getTime()
-        })
-
-        const yesterdayDate = new Date(currentDate)
-        yesterdayDate.setDate(currentDate.getDate() - 1)
-        
-        const yesterdayLog = product.stockLogs.find(log => {
-          const logDate = new Date(log.date)
-          logDate.setHours(0, 0, 0, 0)
-          return logDate.getTime() === yesterdayDate.getTime()
-        })
-
-        if (todayLog && yesterdayLog) {
-          const used = yesterdayLog.quantityRemaining - todayLog.quantityRemaining
-          if (used > 0) {
-            const prevTotal = prevWeekUsage.get(product.name) || 0
-            prevWeekUsage.set(product.name, prevTotal + used)
-          }
+        const used = getUsedOnDay(product.id, currentDate)
+        if (used !== null) {
+          prevWeekUsage.set(product.name, (prevWeekUsage.get(product.name) || 0) + used)
         }
       }
     }

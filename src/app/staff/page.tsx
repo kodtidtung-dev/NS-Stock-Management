@@ -1,12 +1,19 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useAuth } from '@/contexts/AuthContext'
 import { useProducts } from '@/hooks/useProducts'
 import { useStockLogs } from '@/hooks/useStockLogs'
 import { parseFraction, validateNumberInput, formatWithUnit } from '@/lib/fractions'
-import { Coffee, Package, Save, LogOut, User, CheckCircle2, AlertCircle, Clock, Filter, History, ArrowLeft } from 'lucide-react'
+import { Coffee, Package, Save, LogOut, User, CheckCircle2, AlertCircle, Clock, History } from 'lucide-react'
+import { toast } from 'sonner'
+import { cn } from '@/lib/cn'
+import PageHeader from '@/components/ui/PageHeader'
+import { Card, CardBody } from '@/components/ui/Card'
+import { Select, Textarea } from '@/components/ui/Field'
+import Button from '@/components/ui/Button'
+import EmptyState from '@/components/ui/EmptyState'
 
 export default function StaffPage() {
   const { user, logout } = useAuth()
@@ -17,15 +24,7 @@ export default function StaffPage() {
   const [stockData, setStockData] = useState<Record<number, string>>({})
   const [stockErrors, setStockErrors] = useState<Record<number, string>>({})
   const [notes, setNotes] = useState('')
-  const [showSuccess, setShowSuccess] = useState(false)
   const [selectedCategory, setSelectedCategory] = useState<string>('ทั้งหมด')
-
-  // Redirect if not staff or owner
-  useEffect(() => {
-    if (user && user.role !== 'STAFF' && user.role !== 'OWNER') {
-      router.push('/dashboard')
-    }
-  }, [user, router])
 
   const handleInputChange = (productId: number, value: string) => {
     setStockData(prev => ({
@@ -52,18 +51,18 @@ export default function StaffPage() {
 
   const getCurrentDate = () => {
     const today = new Date()
-    return today.toLocaleDateString('th-TH', { 
+    return today.toLocaleDateString('th-TH', {
       weekday: 'long',
-      year: 'numeric', 
-      month: 'long', 
-      day: 'numeric' 
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
     })
   }
 
   const getCurrentTime = () => {
-    return new Date().toLocaleTimeString('th-TH', { 
-      hour: '2-digit', 
-      minute: '2-digit' 
+    return new Date().toLocaleTimeString('th-TH', {
+      hour: '2-digit',
+      minute: '2-digit'
     })
   }
 
@@ -81,20 +80,20 @@ export default function StaffPage() {
 
   const getStockIcon = (status: string) => {
     switch (status) {
-      case 'ok': return <CheckCircle2 className="w-5 h-5 text-green-600" />
-      case 'low': return <AlertCircle className="w-5 h-5 text-yellow-600" />
-      case 'out': return <AlertCircle className="w-5 h-5 text-red-600" />
-      default: return <Package className="w-5 h-5 text-black" />
+      case 'ok': return <CheckCircle2 className="w-5 h-5 text-success" />
+      case 'low': return <AlertCircle className="w-5 h-5 text-warning" />
+      case 'out': return <AlertCircle className="w-5 h-5 text-danger" />
+      default: return <Package className="w-5 h-5 text-muted-foreground" />
     }
   }
 
-  const getInputBorderColor = (status: string) => {
+  const getInputStatusClasses = (status: string) => {
     switch (status) {
-      case 'ok': return 'border-green-300 focus:border-green-500 focus:ring-green-500'
-      case 'low': return 'border-yellow-300 focus:border-yellow-500 focus:ring-yellow-500'
-      case 'out': return 'border-red-300 focus:border-red-500 focus:ring-red-500'
-      case 'error': return 'border-red-400 focus:border-red-500 focus:ring-red-500'
-      default: return 'border-gray-300 focus:border-black focus:ring-black'
+      case 'ok': return 'border-success focus:border-success focus:ring-success/25'
+      case 'low': return 'border-warning focus:border-warning focus:ring-warning/25'
+      case 'out': return 'border-danger focus:border-danger focus:ring-danger/25'
+      case 'error': return 'border-danger focus:border-danger focus:ring-danger/25'
+      default: return 'border-border focus:border-primary focus:ring-primary/25'
     }
   }
 
@@ -102,7 +101,7 @@ export default function StaffPage() {
     // Validate that at least some fields are filled
     const filledItems = Object.entries(stockData).filter(([, value]) => value !== '')
     if (filledItems.length === 0) {
-      alert('กรุณากรอกข้อมูลอย่างน้อย 1 รายการ')
+      toast.error('กรุณากรอกข้อมูลอย่างน้อย 1 รายการ')
       return
     }
 
@@ -113,7 +112,7 @@ export default function StaffPage() {
     })
 
     if (invalidItems.length > 0) {
-      alert('กรุณาแก้ไขข้อมูลที่ไม่ถูกต้องก่อนบันทึก')
+      toast.error('กรุณาแก้ไขข้อมูลที่ไม่ถูกต้องก่อนบันทึก')
       return
     }
 
@@ -130,12 +129,13 @@ export default function StaffPage() {
     const result = await submitStockData(today, stockDataArray, notes)
 
     if (result.success) {
-      setShowSuccess(true)
-      setTimeout(() => setShowSuccess(false), 3000)
+      toast.success('บันทึกสำเร็จ!', {
+        description: `อัปเดตข้อมูลสต็อก ${stockDataArray.length} รายการแล้ว`
+      })
 
       // Show warning if there were partial errors
       if (result.error) {
-        alert('⚠️ ' + result.error)
+        toast.warning(result.error)
       }
 
       // Refresh products to get updated stock levels
@@ -145,10 +145,9 @@ export default function StaffPage() {
       setStockErrors({})
       setNotes('')
     } else {
-      // Show detailed error message
-      const errorMessage = result.error || 'กรุณาลองใหม่'
-      alert('❌ เกิดข้อผิดพลาด: ' + errorMessage)
-      console.error('Stock submission error:', result)
+      toast.error('เกิดข้อผิดพลาด', {
+        description: result.error || 'กรุณาลองใหม่'
+      })
     }
   }
 
@@ -201,249 +200,214 @@ export default function StaffPage() {
     const parseResult = parseFraction(value)
     return parseResult.isValid
   }).length
-  
+
   const filteredTotalCount = filteredProducts.length
 
+  const progressPercent = selectedCategory === 'ทั้งหมด'
+    ? (totalCount > 0 ? (completedCount / totalCount) * 100 : 0)
+    : (filteredTotalCount > 0 ? (filteredCompletedCount / filteredTotalCount) * 100 : 0)
+
   if (!user) {
-    return <div className="min-h-screen bg-black flex items-center justify-center">
-      <div className="w-8 h-8 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-    </div>
+    return (
+      <div className="min-h-screen bg-black flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-white border-t-transparent rounded-full animate-spin" />
+      </div>
+    )
   }
 
   return (
     <div className="min-h-screen bg-black">
-      {/* Header */}
-      <div className="bg-white border-b-2 border-black sticky top-0 z-10">
-        <div className="px-4 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center space-x-3">
-              <div className="w-10 h-10 bg-black rounded-full flex items-center justify-center border border-black">
-                <Coffee className="w-5 h-5 text-white" />
-              </div>
-              <div>
-                <h1 className="text-xl font-extrabold text-black tracking-tight">อัปเดตสต็อก</h1>
-                <p className="text-sm text-black font-medium">{getCurrentDate()}</p>
-              </div>
-            </div>
-            <div className="flex items-center space-x-2">
-              {/* Back to Dashboard button - Only for OWNER */}
-              {user.role === 'OWNER' && (
-                <button
-                  onClick={() => router.push('/dashboard')}
-                  className="p-2 hover:bg-green-100 rounded-full transition-colors border border-green-300 bg-green-50"
-                  title="กลับไปหน้า Dashboard"
-                >
-                  <ArrowLeft className="w-5 h-5 text-green-600" />
-                </button>
-              )}
-
+      <div className="max-w-3xl mx-auto px-4 py-4 sm:py-6">
+        <PageHeader
+          title="บันทึกสต็อกประจำวัน"
+          subtitle={getCurrentDate()}
+          icon={Coffee}
+          actions={
+            <>
               <button
                 onClick={() => router.push('/stock-history')}
-                className="p-2 hover:bg-blue-100 rounded-full transition-colors border border-blue-300 bg-blue-50"
+                className="p-2.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors"
                 title="ดูประวัติและแก้ไขสต็อก"
               >
-                <History className="w-5 h-5 text-blue-600" />
+                <History className="w-5 h-5" />
               </button>
               <button
                 onClick={logout}
-                className="p-2 hover:bg-gray-100 rounded-full transition-colors border border-gray-300"
+                className="p-2.5 text-zinc-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors"
+                title="ออกจากระบบ"
               >
-                <LogOut className="w-5 h-5 text-black" />
+                <LogOut className="w-5 h-5" />
               </button>
+            </>
+          }
+        >
+          {/* Filter + Progress ในแถบหัวดำ */}
+          <div className="space-y-3">
+            <Select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="[&_select]:bg-white/10 [&_select]:border-white/15 [&_select]:text-white [&_select]:h-10 [&_option]:text-zinc-900"
+            >
+              {allCategories.map((category) => (
+                <option key={category} value={category}>{category}</option>
+              ))}
+            </Select>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-xs text-zinc-400 font-medium">
+                  ความคืบหน้า {selectedCategory !== 'ทั้งหมด' && `(${selectedCategory})`}
+                </span>
+                <span className="text-xs font-bold text-white">
+                  {selectedCategory === 'ทั้งหมด'
+                    ? `${completedCount}/${totalCount}`
+                    : `${filteredCompletedCount}/${filteredTotalCount}`}
+                </span>
+              </div>
+              <div className="w-full bg-white/10 rounded-full h-2">
+                <div
+                  className="bg-white h-2 rounded-full transition-all duration-300"
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
             </div>
           </div>
+        </PageHeader>
 
-          {/* Category Filter */}
-          <div className="mt-4 mb-4">
-            <div className="flex items-center space-x-3">
-              <Filter className="w-4 h-4 text-black" />
-              <span className="text-sm text-black font-medium">กรองตามหมวดหมู่:</span>
-              <select
-                value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
-                className="px-3 py-2 bg-gray-100 text-black text-sm rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-black"
-              >
-                {allCategories.map((category) => (
-                  <option key={category} value={category}>
-                    {category}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+        {/* Stock Items - Grouped by Category */}
+        <div className="space-y-6">
+          {sortedCategoryNames.length === 0 ? (
+            <Card>
+              <EmptyState
+                icon={Package}
+                title={`ไม่พบสินค้าในหมวดหมู่ "${selectedCategory}"`}
+                description={'ลองเลือกหมวดหมู่อื่น หรือเลือก "ทั้งหมด" เพื่อดูสินค้าทั้งหมด'}
+              />
+            </Card>
+          ) : (
+            sortedCategoryNames.map((categoryName, categoryIndex) => (
+              <div key={categoryName} className="anim-rise" style={{ animationDelay: `${150 + Math.min(categoryIndex, 4) * 90}ms` }}>
+                {/* Category Header */}
+                <div className="flex items-center gap-3 mb-3">
+                  <h2 className="text-sm font-bold text-black bg-white px-3.5 py-1.5 rounded-full">
+                    {categoryName}
+                  </h2>
+                  <span className="text-xs text-zinc-400 font-medium">
+                    {groupedProducts[categoryName].length} รายการ
+                  </span>
+                  <div className="h-px bg-zinc-800 flex-1" />
+                </div>
 
-          {/* Progress Bar */}
-          <div className="mt-4">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-sm text-black font-medium">
-                ความคืบหน้า {selectedCategory !== 'ทั้งหมด' && `(${selectedCategory})`}
-              </span>
-              <span className="text-sm font-extrabold text-black">
-                {selectedCategory === 'ทั้งหมด' ? `${completedCount}/${totalCount}` : `${filteredCompletedCount}/${filteredTotalCount}`}
-              </span>
-            </div>
-            <div className="w-full bg-gray-300 rounded-full h-2">
-              <div 
-                className="bg-black h-2 rounded-full transition-all duration-300"
-                style={{ 
-                  width: selectedCategory === 'ทั้งหมด' 
-                    ? `${totalCount > 0 ? (completedCount / totalCount) * 100 : 0}%`
-                    : `${filteredTotalCount > 0 ? (filteredCompletedCount / filteredTotalCount) * 100 : 0}%`
-                }}
-              ></div>
-            </div>
-          </div>
-        </div>
-      </div>
+                {/* Products in this category */}
+                <div className="space-y-3">
+                  {groupedProducts[categoryName].map((product, productIndex) => {
+                    const currentValue = stockData[product.id] || ''
+                    const status = getStockStatus(currentValue, product.minimumStock)
+                    return (
+                      <Card
+                        key={product.id}
+                        className="anim-rise transition-shadow hover:shadow-md"
+                        style={{ animationDelay: `${200 + Math.min(categoryIndex, 4) * 90 + Math.min(productIndex, 6) * 50}ms` }}
+                      >
+                        <CardBody className="p-4">
+                          <div className="flex items-start gap-3">
+                            <div className="flex-shrink-0 mt-1">
+                              {getStockIcon(status)}
+                            </div>
 
-      {/* Stock Items - Grouped by Category */}
-      <div className="p-4 space-y-6">
-        {sortedCategoryNames.length === 0 ? (
-          <div className="text-center py-8">
-            <Package className="w-16 h-16 mx-auto mb-4 text-white" />
-            <h3 className="text-lg font-extrabold text-white mb-2 tracking-tight">
-              ไม่พบสินค้าในหมวดหมู่ &quot;{selectedCategory}&quot;
-            </h3>
-            <p className="text-white">
-              ลองเลือกหมวดหมู่อื่น หรือเลือก &quot;ทั้งหมด&quot; เพื่อดูสินค้าทั้งหมด
-            </p>
-          </div>
-        ) : (
-          sortedCategoryNames.map((categoryName) => (
-          <div key={categoryName} className="space-y-3">
-            {/* Category Header */}
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="h-1 bg-white flex-1 rounded"></div>
-              <h2 className="text-lg font-extrabold text-black px-4 py-2 bg-white rounded-full border-2 border-black tracking-tight">
-                {categoryName}
-              </h2>
-              <div className="h-1 bg-white flex-1 rounded"></div>
-            </div>
+                            <div className="flex-1 min-w-0">
+                              <h3 className="font-bold text-foreground mb-0.5">{product.name}</h3>
+                              <p className="text-xs text-muted-foreground mb-3">
+                                หน่วย: {product.unit} • ขั้นต่ำ: {formatWithUnit(product.minimumStock, product.unit)}
+                                {product.currentStock > 0 && (
+                                  <span> • เหลือเดิม: {formatWithUnit(product.currentStock, product.unit)}</span>
+                                )}
+                              </p>
 
-            {/* Products in this category */}
-            <div className="space-y-3">
-              {groupedProducts[categoryName].map((product) => {
-                const currentValue = stockData[product.id] || ''
-                const status = getStockStatus(currentValue, product.minimumStock)
-                return (
-                  <div key={product.id} className="bg-white rounded-xl p-4 border-2 border-black shadow-sm">
-                    <div className="flex items-start space-x-3">
-                      <div className="flex-shrink-0 mt-1">
-                        {getStockIcon(status)}
-                      </div>
-                      
-                      <div className="flex-1">
-                        <h3 className="font-extrabold text-black mb-1 tracking-tight">{product.name}</h3>
-                        <p className="text-sm text-black mb-3 font-medium">
-                          หน่วย: {product.unit} • ขั้นต่ำ: {formatWithUnit(product.minimumStock, product.unit)}
-                          {product.currentStock > 0 && (
-                            <span className="ml-2">• เหลือเดิม: {formatWithUnit(product.currentStock, product.unit)}</span>
-                          )}
-                        </p>
-                        
-                        <div className="relative">
-                          <input
-                            type="text"
-                            value={currentValue}
-                            onChange={(e) => handleInputChange(product.id, e.target.value)}
-                            className={`w-full px-4 py-3 border-2 rounded-xl text-lg font-extrabold text-center transition-all duration-200 outline-none bg-gray-100 text-black placeholder-gray-500 ${getInputBorderColor(status)}`}
-                            placeholder="กรุณาระบุจำนวน"
-                          />
+                              <div className="relative">
+                                <input
+                                  type="text"
+                                  value={currentValue}
+                                  onChange={(e) => handleInputChange(product.id, e.target.value)}
+                                  className={cn(
+                                    'w-full px-4 py-3 border-2 rounded-xl text-lg font-bold text-center bg-muted text-foreground',
+                                    'placeholder:text-muted-foreground/60 placeholder:text-sm placeholder:font-normal',
+                                    'transition-colors outline-none focus:ring-2',
+                                    getInputStatusClasses(status)
+                                  )}
+                                  placeholder="กรุณาระบุจำนวน"
+                                />
 
-                          {/* Error message */}
-                          {stockErrors[product.id] && (
-                            <p className="mt-1 text-xs text-red-600 text-left">
-                              {stockErrors[product.id]}
-                            </p>
-                          )}
+                                {/* Status chip */}
+                                {currentValue !== '' && !stockErrors[product.id] && (status === 'low' || status === 'out') && (
+                                  <div className="absolute right-3 top-1/2 -translate-y-1/2">
+                                    <span className={cn(
+                                      'text-xs px-2 py-1 rounded-full font-bold',
+                                      status === 'low' ? 'bg-warning-soft text-amber-800' : 'bg-danger-soft text-red-800'
+                                    )}>
+                                      {status === 'low' ? 'ใกล้หมด' : 'หมดแล้ว'}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
 
-
-                          {/* Status indicator */}
-                          {currentValue !== '' && !stockErrors[product.id] && (
-                            <div className="absolute right-3 top-1/2 transform -translate-y-1/2">
-                              {status === 'low' && (
-                                <div className="bg-yellow-100 text-yellow-800 text-xs px-2 py-1 rounded-full font-extrabold border border-yellow-300">
-                                  ใกล้หมด
-                                </div>
-                              )}
-                              {status === 'out' && (
-                                <div className="bg-red-100 text-red-800 text-xs px-2 py-1 rounded-full font-extrabold border border-red-300">
-                                  หมดแล้ว
-                                </div>
+                              {stockErrors[product.id] && (
+                                <p className="mt-1.5 text-xs font-medium text-danger">
+                                  {stockErrors[product.id]}
+                                </p>
                               )}
                             </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-          ))
-        )}
-      </div>
-
-      {/* Notes Section */}
-      <div className="p-4">
-        <div className="bg-white rounded-xl p-4 border-2 border-black shadow-sm">
-          <label className="block text-sm font-extrabold text-black mb-2 tracking-tight">
-            หมายเหตุเพิ่มเติม (ไม่บังคับ)
-          </label>
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            className="w-full px-4 py-3 border-2 border-gray-300 rounded-xl focus:ring-2 focus:ring-black focus:border-black transition-all duration-200 outline-none resize-none bg-gray-100 text-black placeholder-gray-500 font-medium"
-            rows={3}
-            placeholder="เช่น มีของเสียหาย, พบของเพิ่มในตู้เย็น..."
-          />
-        </div>
-      </div>
-
-      {/* Bottom Action Bar */}
-      <div className="sticky bottom-0 bg-white border-t-2 border-black p-4">
-        <div className="flex items-center justify-between mb-4">
-          <div className="flex items-center space-x-2 text-sm text-black font-medium">
-            <Clock className="w-4 h-4" />
-            <span>อัปเดตล่าสุด: {getCurrentTime()}</span>
-          </div>
-          <div className="flex items-center space-x-2 text-sm text-black font-medium">
-            <User className="w-4 h-4" />
-            <span>{user.name}</span>
-          </div>
-        </div>
-
-        <button
-          onClick={handleSave}
-          disabled={submitting || completedCount === 0}
-          className="w-full bg-black text-white py-4 px-6 rounded-xl font-extrabold text-lg hover:bg-gray-800 focus:ring-4 focus:ring-gray-300 transition-all duration-200 flex items-center justify-center space-x-2 disabled:opacity-50 disabled:cursor-not-allowed border-2 border-black tracking-tight"
-        >
-          {submitting ? (
-            <>
-              <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-              <span>กำลังบันทึก...</span>
-            </>
-          ) : (
-            <>
-              <Save className="w-5 h-5" />
-              <span>บันทึกข้อมูล ({completedCount}/{totalCount})</span>
-            </>
+                          </div>
+                        </CardBody>
+                      </Card>
+                    )
+                  })}
+                </div>
+              </div>
+            ))
           )}
-        </button>
+        </div>
+
+        {/* Notes Section */}
+        <Card className="mt-6 anim-rise" style={{ animationDelay: '350ms' }}>
+          <CardBody className="p-4">
+            <Textarea
+              label="หมายเหตุเพิ่มเติม (ไม่บังคับ)"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="เช่น มีของเสียหาย, พบของเพิ่มในตู้เย็น..."
+            />
+          </CardBody>
+        </Card>
       </div>
 
-      {/* Success Toast */}
-      {showSuccess && (
-        <div className="fixed top-4 left-4 right-4 bg-white text-black p-4 rounded-xl shadow-lg z-50 flex items-center space-x-3 border-2 border-black">
-          <CheckCircle2 className="w-6 h-6 text-green-600" />
-          <div>
-            <p className="font-extrabold">บันทึกสำเร็จ!</p>
-            <p className="text-sm font-medium">ข้อมูลสต็อกได้รับการอัปเดตแล้ว</p>
+      {/* Bottom Action Bar (ลอยเหนือ BottomNav) */}
+      <div className="sticky bottom-20 z-30 px-4 pb-3 anim-rise" style={{ animationDelay: '250ms' }}>
+        <div className="max-w-3xl mx-auto bg-card/95 backdrop-blur rounded-2xl border border-border shadow-lg p-4">
+          <div className="flex items-center justify-between mb-3 text-xs text-muted-foreground font-medium">
+            <span className="flex items-center gap-1.5">
+              <Clock className="w-3.5 h-3.5" />
+              อัปเดตล่าสุด: {getCurrentTime()}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <User className="w-3.5 h-3.5" />
+              {user.name}
+            </span>
           </div>
+
+          <Button
+            size="lg"
+            className="w-full"
+            onClick={handleSave}
+            disabled={completedCount === 0}
+            loading={submitting}
+            loadingText="กำลังบันทึก..."
+          >
+            <Save className="w-5 h-5" />
+            บันทึกข้อมูล ({completedCount}/{totalCount})
+          </Button>
         </div>
-      )}
+      </div>
     </div>
   )
 }
-

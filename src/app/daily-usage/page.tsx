@@ -17,7 +17,15 @@ import {
   Lightbulb
 } from 'lucide-react'
 import Image from 'next/image'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
+import dynamic from 'next/dynamic'
+
+// Load recharts only when this page renders the chart (keeps it out of the shared bundle)
+const UsageChart = dynamic(() => import('./components/UsageChart'), {
+  ssr: false,
+  loading: () => (
+    <div className="h-96 w-full flex items-center justify-center text-white">กำลังโหลดกราฟ...</div>
+  ),
+})
 
 interface TodayUsageItem {
   name: string
@@ -419,49 +427,7 @@ const DailyUsagePage = () => {
               <>
                 {/* Chart View */}
                 {viewMode === 'chart' && chartData.length > 0 && (
-                  <div className="h-96 w-full">
-                    <ResponsiveContainer width="100%" height="100%">
-                      <BarChart
-                        data={chartData}
-                        margin={{ top: 20, right: 30, left: 20, bottom: 60 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" stroke="#ffffff" />
-                        <XAxis
-                          dataKey="name"
-                          stroke="#ffffff"
-                          fontSize={12}
-                          angle={-45}
-                          textAnchor="end"
-                          height={80}
-                        />
-                        <YAxis
-                          stroke="#ffffff"
-                          fontSize={12}
-                        />
-                        <Tooltip
-                          contentStyle={{
-                            backgroundColor: '#000000',
-                            border: '1px solid #ffffff',
-                            borderRadius: '8px',
-                            color: '#ffffff'
-                          }}
-                          formatter={(value, name, props) => [
-                            `${value} ${props.payload.unit}`,
-                            'การใช้งาน'
-                          ]}
-                          labelFormatter={(label, payload) => {
-                            const item = payload?.[0]?.payload
-                            return item?.fullName || label
-                          }}
-                        />
-                        <Bar
-                          dataKey="used"
-                          fill="#ea580c"
-                          radius={[4, 4, 0, 0]}
-                        />
-                      </BarChart>
-                    </ResponsiveContainer>
-                  </div>
+                  <UsageChart data={chartData} />
                 )}
 
                 {/* List View */}

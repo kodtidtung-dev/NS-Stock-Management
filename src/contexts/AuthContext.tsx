@@ -109,73 +109,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       logoutInProgress.current = true
       setLogoutLoading(true)
 
-      // Call logout API (but don't wait for it to finish)
-      fetch('/api/auth/logout', {
-        method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Cache-Control': 'no-cache, no-store, must-revalidate'
-        }
-      }).catch(error => {
+      // ต้องรอ API ลบ httpOnly cookie ให้เสร็จก่อนค่อย redirect
+      // (JS ลบ httpOnly cookie เองไม่ได้ และถ้า redirect ก่อน cookie ถูกลบ
+      //  middleware จะเห็นว่ายัง login อยู่ แล้วเด้งกลับเข้า dashboard)
+      try {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Cache-Control': 'no-cache, no-store, must-revalidate'
+          }
+        })
+      } catch (error) {
         console.error('Logout API error:', error)
-      })
+      }
 
-      // Immediately clear frontend state
+      // Clear frontend state
       setUser(null)
-
-      // Clear all storage and cookies properly
       try {
         localStorage.clear()
         sessionStorage.clear()
-
-        // Fix cookie clearing for production - use proper boolean values
-        const isProduction = process.env.NODE_ENV === 'production'
-
-        // Clear auth-token cookie with correct syntax
-        document.cookie = `auth-token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; ${isProduction ? 'secure; ' : ''}sameSite=lax`
-
-        // Also try clearing with different path variations
-        document.cookie = `auth-token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; domain=${window.location.hostname}; ${isProduction ? 'secure; ' : ''}sameSite=lax`
-
       } catch (error) {
         console.error('Error clearing storage:', error)
       }
 
-      // Clear cache and redirect using Next.js router
-      try {
-        if ('caches' in window) {
-          caches.keys().then(names => {
-            names.forEach(name => caches.delete(name))
-          })
-        }
-      } catch (error) {
-        console.error('Error clearing cache:', error)
-      }
-
-      // Use Next.js router for better handling
       router.replace('/login')
-
-      // Fallback: force redirect if router fails
-      setTimeout(() => {
-        if (window.location.pathname !== '/login') {
-          window.location.href = '/login'
-        }
-      }, 500)
-
     } catch (error) {
       console.error('Logout error:', error)
-
-      // Even if everything fails, force clear and redirect
       setUser(null)
-      try {
-        localStorage.clear()
-        sessionStorage.clear()
-        const isProduction = process.env.NODE_ENV === 'production'
-        document.cookie = `auth-token=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/; ${isProduction ? 'secure; ' : ''}sameSite=lax`
-      } catch (clearError) {
-        console.error('Error clearing storage:', clearError)
-      }
-
       window.location.href = '/login'
     } finally {
       // Reset logout state after a delay
